@@ -47,23 +47,41 @@ def check_volume_breakout(df):
     return pct >= BREAKOUT_PCT
 
 
-def check_demark_9_13(df):
-    """迪马克 TD Sequential：日线买入结构计数达 9 或 13（底部反转信号）。
-    规则：收盘价连续低于 4 根K线前的收盘价则计数+1，中断即重置；
-    计数到达 9（标准 Setup 完成）或 13（延长确认）视为卖压衰竭、潜在反转。
+def _td_sequential(close: pd.Series):
+    """TD Sequential 完整计算，返回 (raw_setup, countdown_counts) 两个数组。
+    - raw_setup：收盘 < 4根前收盘的连续计数（原始值，用于精确判定"恰好第9根"）。
+    - countdown：Setup 9 完成后，收盘 < 2根前收盘，累计计数（不满足时保持），
+      累计达 13 为最终反转信号（TD 倒数 13）。
     """
-    c = df["Close"].values
+    c = close.values
     n = len(c)
-    if n < 14:
-        return False
-    count = 0
+    raw_setup = [0] * n
     for i in range(4, n):
-        if c[i] < c[i - 4]:
-            count += 1
-        else:
-            count = 0
-    # 最新一根K线的计数恰为 9 或 13
-    return count in (9, 13)
+        raw_setup[i] = raw_setup[i - 1] + 1 if c[i] < c[i - 4] else 0
+    setup_cap = [min(s, 9) for s in raw_setup]   # 仅用于判断 setup 是否已完成
+    countdown = [0] * n
+    cd = 0
+    started = False
+    for i in range(n):
+        if setup_cap[i] == 9 and not started:
+            started = True                        # Setup 9 完成，进入倒计时
+        elif started and i >= 2 and c[i] < c[i - 2]:
+            cd += 1
+            countdown[i] = cd
+            if cd == 13:                          # 倒数 13 完成，重新开始
+                started = False
+                cd = 0
+        elif started:
+            countdown[i] = cd                     # 条件不满足时保持累计（不重置）
+    return raw_setup, countdown
+
+
+def check_demark_9_13(df):
+    """迪马克 TD Sequential：当日恰好处于 Setup 9（第 9 根）或 Countdown 13（倒数 13）。
+    9 = 设置阶段完成日；13 = TD 序列倒计时完成日（更强反转确认）。
+    """
+    raw_setup, countdown = _td_sequential(df["Close"])
+    return raw_setup[-1] == 9 or countdown[-1] == 13
 
 
 def _to_weekly(df: pd.DataFrame) -> pd.DataFrame:

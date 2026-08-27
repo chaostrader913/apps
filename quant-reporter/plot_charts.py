@@ -1,9 +1,15 @@
 # -*- coding: utf-8 -*-
-"""Step 3: 为有信号的股票绘制 K 线图（图内用英文标注，避免中文字体依赖）"""
+"""Step 3: 为有信号的股票绘制 K 线图
+包含：K线 + 均线 + 成交量 + 日线/周线 RSI 副图 + 价格图迪马克 9/13 标记
+（图内文字用英文标注，避免中文字体依赖）
+"""
 import os
-import mplfinance as mpf
+import numpy as np
 import pandas as pd
+import matplotlib.pyplot as plt
+import mplfinance as mpf
 from config import OUTPUT_DIR, MA_SHORT, MA_MID, MA_LONG
+from scan_signals import _rsi, _to_weekly, _td_sequential
 
 # 信号中文名 -> 图内英文标注
 SIGNAL_EN = {
@@ -16,28 +22,97 @@ SIGNAL_EN = {
 }
 
 
+def _weekly_rsi_on_daily(df: pd.DataFrame) -> pd.Series:
+    """把周线 RSI 广播回日线轴：每个交易日取它所在周的周线 RSI 值"""
+    wk = _to_weekly(df)
+    wk_rsi = _rsi(wk["Close"])
+    period_map = dict(zip(wk.index.to_period("W-FRI"), wk_rsi))
+    daily_week = df.index.to_period("W-FRI")
+    return pd.Series(
+        [period_map.get(p, np.nan) for p in daily_week],
+        index=df.index, dtype=float,
+    )
+
+
+def _td_marker_index(close: pd.Series) -> list:
+    """返回迪马克 TD Sequential 标记位置：
+    Setup 恰好第 9 根（标 9）与 Countdown 13（标 13，TD 倒数 13）的 (索引, 数字) 列表"""
+    raw_setup, countdown = _td_sequential(close)
+    marks = []
+    for i in range(len(close)):
+        if raw_setup[i] == 9:
+            marks.append((i, 9))
+        elif countdown[i] == 13:
+            marks.append((i, 13))
+    return marks
+
+
 def plot_stock(symbol: str, df: pd.DataFrame, signals: list,
                save_dir: str) -> str:
-    """画单只股票 K 线 + 均线 + 成交量副图，返回图片路径"""
+    """画单只股票 K 线 + 均线 + 成交量 + 日线/周线 RSI 副图
+    + 迪马克 9/13 标记，返回图片路径"""
     os.makedirs(save_dir, exist_ok=True)
     path = os.path.join(save_dir, f"{symbol.replace('.', '_')}.png")
 
-    # mplfinance 需要标准的 OHLCV 列 + DatetimeIndex
     plot_df = df[["Open", "High", "Low", "Close", "Volume"]].copy()
     plot_df.index = pd.DatetimeIndex(plot_df.index)
+
+    # ---- RSI 副图（panel 2）：日线实线 + 周线虚线 + 30/70 参考线 ----
+    rsi_d = _rsi(plot_df["Close"])
+    rsi_w = _weekly_rsi_on_daily(plot_df)
+    ref30 = pd.Series(30.0, index=plot_df.index)
+    ref70 = pd.Series(70.0, index=plot_df.index)
+    addplots = [
+        mpf.make_addplot(rsi_d, panel=2, color="#0984e3", width=1.1,
+                         ylabel="RSI(14)"),
+        mpf.make_addplot(rsi_w, panel=2, color="#d63031", width=1.1,
+                         linestyle="--"),
+        mpf.make_addplot(ref30, panel=2, color="gray", width=0.7,
+                         linestyle=":"),
+        mpf.make_addplot(ref70, panel=2, color="gray", width=0.7,
+                         linestyle=":"),
+    ]
+
+    # ---- 迪马克 9/13：用原生 scatter 在主图画倒三角标记（保证可见）----
+    marks = _td_marker_index(plot_df["Close"])
+    if marks:
+        scatter_y = pd.Series(np.nan, index=plot_df.index)
+        for i, _ in marks:
+            scatter_y.iloc[i] = plot_df["Low"].iloc[i] * 0.975
+        addplots.append(mpf.make_addplot(
+            scatter_y, type="scatter", marker="v", markersize=110,
+            color="#d63031", panel=0))
 
     en_tags = " / ".join(SIGNAL_EN.get(s, s) for s in signals)
     title = f"{symbol}  |  {en_tags}"
 
-    mpf.plot(
+    fig, axes = mpf.plot(
         plot_df,
         type="candle",
         mav=(MA_SHORT, MA_MID, MA_LONG),
         volume=True,
+        addplot=addplots,
+        panel_ratios=(6, 1.5, 2),
         title=title,
         style="yahoo",
-        figsize=(12, 8),
-        savefig=dict(fname=path, dpi=120, bbox_inches="tight"),
+        figsize=(12, 9),
+        returnfig=True,
         warn_too_much_data=10000,
     )
+
+    # ---- 价格图（axes[0]）标注迪马克 9/13 文字 ----
+    ax_main = axes[0]
+    for i, cnt in marks:
+        low = plot_df["Low"].iloc[i]
+        ax_main.annotate(
+            str(cnt),
+            xy=(plot_df.index[i], low),
+            xytext=(plot_df.index[i], low * 0.94),
+            ha="center", va="top", color="white", fontsize=15,
+            fontweight="bold",
+            bbox=dict(boxstyle="round,pad=0.3", fc="#d63031", ec="none"),
+        )
+
+    fig.savefig(path, dpi=150, bbox_inches="tight")
+    plt.close(fig)
     return path
