@@ -1,0 +1,111 @@
+# -*- coding: utf-8 -*-
+"""Step 2: 多信号扫描，返回命中股票 -> [信号名]"""
+import numpy as np
+import pandas as pd
+from config import (MA_SHORT, MA_MID, MA_LONG, RSI_PERIOD, RSI_OVERSOLD,
+                    RSI_OVERBOUGHT, VOLUME_MULT, BREAKOUT_PCT, NEW_HIGH_DAYS)
+
+
+# ---------- 指标计算 ----------
+def _ma(close: pd.Series, n: int) -> pd.Series:
+    return close.rolling(n).mean()
+
+
+def _rsi(close: pd.Series, n: int = RSI_PERIOD) -> pd.Series:
+    delta = close.diff()
+    gain = delta.clip(lower=0).rolling(n).mean()
+    loss = (-delta.clip(upper=0)).rolling(n).mean()
+    rs = gain / loss.replace(0, np.nan)
+    return 100 - 100 / (1 + rs)
+
+
+def _macd(close: pd.Series, fast=12, slow=26, signal=9):
+    ema_fast = close.ewm(span=fast, adjust=False).mean()
+    ema_slow = close.ewm(span=slow, adjust=False).mean()
+    dif = ema_fast - ema_slow
+    dea = dif.ewm(span=signal, adjust=False).mean()
+    return dif, dea
+
+
+# ---------- 各信号判定（均基于最新一根 K 线）----------
+def check_ma_golden_cross(df):
+    """均线金叉：MA短 上穿 MA中（今日刚发生）"""
+    c = df["Close"]
+    s, m = _ma(c, MA_SHORT), _ma(c, MA_MID)
+    if len(s) < 2 or np.isnan(s.iloc[-1]) or np.isnan(s.iloc[-2]):
+        return False
+    return s.iloc[-2] <= m.iloc[-2] and s.iloc[-1] > m.iloc[-1]
+
+
+def check_volume_breakout(df):
+    """放量突破：量 > N倍 20日均量 且 涨幅 > 阈值"""
+    v = df["Volume"].iloc[-1]
+    v_avg = df["Volume"].iloc[-21:-1].mean()
+    if v_avg <= 0 or v < VOLUME_MULT * v_avg:
+        return False
+    pct = (df["Close"].iloc[-1] / df["Close"].iloc[-2] - 1) * 100
+    return pct >= BREAKOUT_PCT
+
+
+def check_rsi_oversold_rebound(df):
+    """RSI 超卖回升：昨 RSI < 阈值 且 今 RSI 抬头"""
+    r = _rsi(df["Close"])
+    if len(r) < 2 or np.isnan(r.iloc[-1]) or np.isnan(r.iloc[-2]):
+        return False
+    return r.iloc[-2] < RSI_OVERSOLD and r.iloc[-1] > r.iloc[-2]
+
+
+def check_rsi_overbought(df):
+    """RSI 超买（提示回调风险）"""
+    r = _rsi(df["Close"])
+    return not np.isnan(r.iloc[-1]) and r.iloc[-1] > RSI_OVERBOUGHT
+
+
+def check_macd_golden_cross(df):
+    """MACD 金叉：DIF 上穿 DEA"""
+    dif, dea = _macd(df["Close"])
+    if len(dif) < 2 or np.isnan(dif.iloc[-2]):
+        return False
+    return dif.iloc[-2] <= dea.iloc[-2] and dif.iloc[-1] > dea.iloc[-1]
+
+
+def check_new_high(df):
+    """创 N 日新高"""
+    c = df["Close"]
+    if len(c) < NEW_HIGH_DAYS + 1:
+        return False
+    return c.iloc[-1] >= c.iloc[-(NEW_HIGH_DAYS + 1):-1].max()
+
+
+# 注册全部信号（顺序即报告中的优先级）
+SIGNAL_CHECKS = [
+    ("均线金叉", check_ma_golden_cross),
+    ("MACD金叉", check_macd_golden_cross),
+    ("放量突破", check_volume_breakout),
+    ("RSI超卖回升", check_rsi_oversold_rebound),
+    ("创60日新高", check_new_high),
+    ("RSI超买", check_rsi_overbought),
+]
+
+
+def scan_one(symbol: str, df: pd.DataFrame) -> list:
+    """扫描单只股票，返回命中的信号名列表"""
+    hits = []
+    for name, fn in SIGNAL_CHECKS:
+        try:
+            if fn(df):
+                hits.append(name)
+        except Exception:
+            continue
+    return hits
+
+
+def scan_all(data: dict) -> dict:
+    """扫描全部股票，返回 {symbol: [信号名, ...]}（仅含命中的）"""
+    result = {}
+    for sym, df in data.items():
+        hits = scan_one(sym, df)
+        if hits:
+            result[sym] = hits
+            print(f"[SIGNAL] {sym}: {', '.join(hits)}")
+    return result

@@ -1,0 +1,37 @@
+# 港股信号日报：每天 3 次定时跑 + 推送 HTML 报告到 Telegram
+name: HK Stock Daily Report
+
+on:
+  schedule:
+    - cron: '0 1 * * *'     # UTC 01:00 = 香港 09:00（盘前）
+    - cron: '0 4 * * *'     # UTC 04:00 = 香港 12:00（午间）
+    - cron: '30 8 * * *'    # UTC 08:30 = 香港 16:30（收盘后）
+  workflow_dispatch:        # 支持手动触发测试
+
+jobs:
+  report:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: 安装依赖
+        run: pip install -r requirements.txt
+
+      - name: 运行主流程（抓数据/扫信号/绘图/生成报告）
+        run: python main.py
+
+      - name: 推送 HTML 报告到 Telegram
+        run: |
+          REPORT=$(ls output/report_*.html | tail -1)
+          echo "推送文件: $REPORT"
+          curl -s -X POST "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendDocument" \
+            -F chat_id="${TELEGRAM_CHAT_ID}" \
+            -F document=@${REPORT} \
+            -F caption="📊 港股信号日报 $(TZ=Asia/Hong_Kong date '+%F %H:%M')"
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
