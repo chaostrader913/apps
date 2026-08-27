@@ -10,9 +10,9 @@ SIGNAL_EN = {
     "均线金叉": "MA Golden Cross",
     "MACD金叉": "MACD Golden Cross",
     "放量突破": "Volume Breakout",
-    "RSI超卖回升": "RSI Rebound",
+    "周线日线超卖回升": "W+D RSI Rebound",
+    "迪马克日线9或13": "Demark 9/13",
     "创60日新高": "New 60d High",
-    "RSI超买": "RSI Overbought",
 }
 
 

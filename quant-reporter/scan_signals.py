@@ -47,18 +47,47 @@ def check_volume_breakout(df):
     return pct >= BREAKOUT_PCT
 
 
-def check_rsi_oversold_rebound(df):
-    """RSI 超卖回升：昨 RSI < 阈值 且 今 RSI 抬头"""
-    r = _rsi(df["Close"])
-    if len(r) < 2 or np.isnan(r.iloc[-1]) or np.isnan(r.iloc[-2]):
+def check_demark_9_13(df):
+    """迪马克 TD Sequential：日线买入结构计数达 9 或 13（底部反转信号）。
+    规则：收盘价连续低于 4 根K线前的收盘价则计数+1，中断即重置；
+    计数到达 9（标准 Setup 完成）或 13（延长确认）视为卖压衰竭、潜在反转。
+    """
+    c = df["Close"].values
+    n = len(c)
+    if n < 14:
         return False
-    return r.iloc[-2] < RSI_OVERSOLD and r.iloc[-1] > r.iloc[-2]
+    count = 0
+    for i in range(4, n):
+        if c[i] < c[i - 4]:
+            count += 1
+        else:
+            count = 0
+    # 最新一根K线的计数恰为 9 或 13
+    return count in (9, 13)
 
 
-def check_rsi_overbought(df):
-    """RSI 超买（提示回调风险）"""
-    r = _rsi(df["Close"])
-    return not np.isnan(r.iloc[-1]) and r.iloc[-1] > RSI_OVERBOUGHT
+def _to_weekly(df: pd.DataFrame) -> pd.DataFrame:
+    """日线 -> 周线（按周五收盘聚合），基于已下载的日线数据重采样"""
+    return df.resample("W-FRI").agg({
+        "Open": "first", "High": "max", "Low": "min",
+        "Close": "last", "Volume": "sum",
+    }).dropna()
+
+
+def check_weekly_daily_oversold_rebound(df):
+    """周线 + 日线均 RSI 超卖回升（双周期确认，过滤日线假反弹）"""
+    # 日线：昨 RSI < 阈值 且 今回升
+    r_d = _rsi(df["Close"])
+    if len(r_d) < 2 or np.isnan(r_d.iloc[-1]) or np.isnan(r_d.iloc[-2]):
+        return False
+    if not (r_d.iloc[-2] < RSI_OVERSOLD and r_d.iloc[-1] > r_d.iloc[-2]):
+        return False
+    # 周线：上周 RSI < 阈值 且 本周回升
+    wk = _to_weekly(df)
+    r_w = _rsi(wk["Close"])
+    if len(r_w) < 2 or np.isnan(r_w.iloc[-1]) or np.isnan(r_w.iloc[-2]):
+        return False
+    return r_w.iloc[-2] < RSI_OVERSOLD and r_w.iloc[-1] > r_w.iloc[-2]
 
 
 def check_macd_golden_cross(df):
@@ -82,9 +111,9 @@ SIGNAL_CHECKS = [
     ("均线金叉", check_ma_golden_cross),
     ("MACD金叉", check_macd_golden_cross),
     ("放量突破", check_volume_breakout),
-    ("RSI超卖回升", check_rsi_oversold_rebound),
+    ("周线日线超卖回升", check_weekly_daily_oversold_rebound),
+    ("迪马克日线9或13", check_demark_9_13),
     ("创60日新高", check_new_high),
-    ("RSI超买", check_rsi_overbought),
 ]
 
 
