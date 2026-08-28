@@ -22,7 +22,6 @@ SIGNAL_EN = {
     "创60日新高": "New 60d High",
 }
 
-
 def _weekly_rsi_on_daily(df: pd.DataFrame) -> pd.Series:
     """把周线 RSI 广播回日线轴：每个交易日取它所在周的周线 RSI 值"""
     wk = _to_weekly(df)
@@ -33,7 +32,6 @@ def _weekly_rsi_on_daily(df: pd.DataFrame) -> pd.Series:
         [period_map.get(p, np.nan) for p in daily_week],
         index=df.index, dtype=float,
     )
-
 
 def _td_marker_index(close: pd.Series) -> list:
     """返回迪马克 TD Sequential 标记位置：
@@ -46,7 +44,6 @@ def _td_marker_index(close: pd.Series) -> list:
         elif countdown[i] == 13:
             marks.append((i, 13))
     return marks
-
 
 def _rs_on_price(df: pd.DataFrame, df_index: pd.DataFrame = None):
     """计算相对强弱曲线并缩放到与股价同一起点（用于主图叠加对比）。
@@ -67,29 +64,19 @@ def _rs_on_price(df: pd.DataFrame, df_index: pd.DataFrame = None):
     rs_scaled = rs / rs.iloc[0] * start_price
     return rs_scaled.reindex(df.index)
 
-
-def _rs_ratio_on_daily(df: pd.DataFrame, df_index: pd.DataFrame = None):
-    """RS 比价序列（个股收盘 / 恒指收盘），对齐 df.index，用于 RS 附图"""
-    if df_index is None or len(df_index) < 30:
-        return None
-    stk = df["Close"].dropna()
-    idx = df_index["Close"].dropna()
-    common = stk.index.intersection(idx.index)
-    if len(common) < 30:
-        return None
-    rs = stk.loc[common] / idx.loc[common]
-    return rs.reindex(df.index)
-
-
 def plot_stock(symbol: str, df: pd.DataFrame, signals: list,
                save_dir: str, df_index: pd.DataFrame = None,
-               rs_rank: pd.DataFrame = None) -> str:
+               rs_rank: pd.DataFrame = None,
+               rs_history: pd.DataFrame = None) -> str:
     """画单只股票 K 线 + 均线 + 成交量 + 日线/周线 RSI 副图
-    + RS 附图（RSI 下方）+ 迪马克 9/13 标记 + 主图相对强弱 RS 曲线，
-    返回图片路径。
-    df_index：恒生指数 DataFrame（用于计算 RS），缺省则不叠加 RS。
-    rs_rank ：相对强弱排名 DataFrame（code, rank, rs_slope...），
-              用于在标题标注该股全市场 RS 排名。
+    + RS 排名附图（RSI 下方，全市场每日排名）+ 迪马克 9/13 标记
+    + 主图相对强弱 RS 曲线，返回图片路径。
+    df_index ：恒生指数 DataFrame（用于计算 RS），缺省则不叠加 RS。
+    rs_rank  ：相对强弱排名 DataFrame（code, rank, rs_slope...），
+               用于在标题标注该股全市场 RS 排名。
+    rs_history：全市场每日 RS 排名时间序列 DataFrame
+               （index=日期, columns=股票代码, values=当日排名），
+               画在该股的 RS 排名附图。
     """
     os.makedirs(save_dir, exist_ok=True)
     path = os.path.join(save_dir, f"{symbol.replace('.', '_')}.png")
@@ -113,15 +100,14 @@ def plot_stock(symbol: str, df: pd.DataFrame, signals: list,
                          linestyle=":"),
     ]
 
-    # ---- RS 附图（panel 3，RSI 下方）：RS 比价 + 60日RS均线 ----
-    rs_ratio = _rs_ratio_on_daily(plot_df, df_index)
-    if rs_ratio is not None:
-        addplots.append(mpf.make_addplot(
-            rs_ratio, panel=3, color="#0984e3", width=1.2,
-            ylabel="RS/HSI"))
-        rs_ma = rs_ratio.rolling(60).mean()
-        addplots.append(mpf.make_addplot(
-            rs_ma, panel=3, color="#e67e22", width=0.9, linestyle="--"))
+    # ---- RS 排名附图（panel 3，RSI 下方）：全市场每日排名时间序列 ----
+    if rs_history is not None and symbol in rs_history.columns:
+        # 与 K 线对齐（reindex 保持同长度，缺失窗口段为 NaN 由 mplfinance 跳过）
+        rank_series = rs_history[symbol].reindex(plot_df.index)
+        if rank_series.notna().sum() >= 10:
+            addplots.append(mpf.make_addplot(
+                rank_series, panel=3, color="#0984e3", width=1.2,
+                ylabel="RS Rank"))
 
     # ---- 迪马克 9/13：用原生 scatter 在主图画倒三角标记（保证可见）----
     marks = _td_marker_index(plot_df["Close"])
@@ -178,6 +164,10 @@ def plot_stock(symbol: str, df: pd.DataFrame, signals: list,
 
     # 主图图例（相对强弱 RS 线）
     ax_main.legend(loc="upper left", fontsize=9)
+
+    # RS 排名附图 y 轴倒置：排名 1（最强）在上方
+    if rs_history is not None and symbol in rs_history.columns and len(axes) > 3:
+        axes[3].invert_yaxis()
 
     fig.savefig(path, dpi=150, bbox_inches="tight")
     plt.close(fig)

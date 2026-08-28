@@ -78,6 +78,69 @@ def compute_rs_rank(stock_data: dict,
     return out
 
 
+def compute_rs_rank_history(stock_data: dict,
+                            df_index: pd.DataFrame = None,
+                            period: int = RS_PERIOD) -> pd.DataFrame:
+    """全市场每日相对强弱排名时间序列。
+
+    对每个交易日，用该股过去 period 日的 RS 斜率（个股/恒指）做横截面排序，
+    得到该股当天在全市场的排名（1=最强）。返回 DataFrame：
+      index = 日期, columns = 股票代码, values = 当日排名。
+    """
+    if df_index is None:
+        df_index = get_daily(BENCHMARK)
+    idx_close = df_index["Close"].dropna()
+
+    # 每只股票的 RS 序列（对齐共同交易日）
+    rs_series = {}
+    for sym, df in stock_data.items():
+        rs = _align_rs(df["Close"].dropna(), idx_close)
+        if rs is not None and len(rs) >= period:
+            rs_series[sym] = rs
+    if not rs_series:
+        return pd.DataFrame()
+
+    # 共同日期
+    common = None
+    for s in rs_series.values():
+        common = s.index if common is None else common.intersection(s.index)
+    if common is None or len(common) < period:
+        return pd.DataFrame()
+
+    codes = list(rs_series.keys())
+    M = pd.DataFrame({c: rs_series[c].reindex(common) for c in codes})
+    arr = M.values.astype(float)
+    T, K = arr.shape
+    n = period
+    xb = np.arange(n) - (n - 1) / 2.0
+    den = float((xb ** 2).sum())
+
+    # 每日窗口 RS 斜率（线性回归闭式解，x 平移不影响斜率）
+    # 与 rs_slope() 口径一致：除以窗口起点 base，归一化为每日 % 变化
+    slopes = np.full((T, K), np.nan)
+    for t in range(n - 1, T):
+        win = arr[t - n + 1: t + 1]
+        ybar = np.nanmean(win, axis=0)
+        num = np.nansum((win - ybar) * xb[:, None], axis=0)
+        base = win[0]
+        slopes[t] = np.where(base != 0, num / den / base * 100.0, np.nan)
+
+    # 每日横截面排名（1=最强；数据不足的列为 nan）
+    ranks = np.full((T, K), np.nan)
+    for t in range(n - 1, T):
+        row = slopes[t]
+        valid = ~np.isnan(row)
+        nv = int(valid.sum())
+        if nv == 0:
+            continue
+        order = np.argsort(-row[valid])
+        rk = np.empty(nv)
+        rk[order] = np.arange(1, nv + 1)
+        ranks[t, valid] = rk
+
+    return pd.DataFrame(ranks, index=common, columns=codes)
+
+
 def plot_rs_chart(symbol: str, df_stock: pd.DataFrame,
                   df_index: pd.DataFrame, save_dir: str,
                   period: int = 250) -> str:

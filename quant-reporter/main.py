@@ -13,7 +13,8 @@ from scan_signals import scan_all
 from plot_charts import plot_stock
 from report import save_html
 from data_cache import get_daily
-from relative_strength import compute_rs_rank, BENCHMARK
+from relative_strength import (compute_rs_rank, compute_rs_rank_history,
+                               BENCHMARK)
 
 
 def main() -> str:
@@ -40,6 +41,12 @@ def main() -> str:
         print(f"  RS 排名已保存: {rs_csv}")
         print(f"  相对强弱 Top5: {', '.join(rs_rank['code'].head(5))}")
 
+    print("[3.7/5] 计算全市场每日 RS 排名时间序列 ...")
+    rs_history = compute_rs_rank_history(data, df_index)
+    if not rs_history.empty:
+        print(f"  RS 排名时间序列: {len(rs_history)} 个交易日 x "
+              f"{len(rs_history.columns)} 只")
+
     print("[4/5] 绘制信号股票图表 ...")
     chart_dir = os.path.join(OUTPUT_DIR, "charts")
     chart_paths = {}
@@ -47,7 +54,8 @@ def main() -> str:
         try:
             chart_paths[sym] = plot_stock(
                 sym, data[sym], signals, chart_dir,
-                df_index=df_index, rs_rank=rs_rank)
+                df_index=df_index, rs_rank=rs_rank,
+                rs_history=rs_history)
             print(f"  [OK] {sym} 图表已生成")
         except Exception as e:
             print(f"[WARN] 绘图失败 {sym}: {e}")
