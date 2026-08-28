@@ -46,7 +46,8 @@ def main() -> str:
     for sym, signals in hits.items():
         try:
             chart_paths[sym] = plot_stock(
-                sym, data[sym], signals, chart_dir, df_index=df_index)
+                sym, data[sym], signals, chart_dir,
+                df_index=df_index, rs_rank=rs_rank)
             print(f"  [OK] {sym} 图表已生成")
         except Exception as e:
             print(f"[WARN] 绘图失败 {sym}: {e}")

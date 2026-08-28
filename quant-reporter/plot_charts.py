@@ -68,11 +68,28 @@ def _rs_on_price(df: pd.DataFrame, df_index: pd.DataFrame = None):
     return rs_scaled.reindex(df.index)
 
 
+def _rs_ratio_on_daily(df: pd.DataFrame, df_index: pd.DataFrame = None):
+    """RS 比价序列（个股收盘 / 恒指收盘），对齐 df.index，用于 RS 附图"""
+    if df_index is None or len(df_index) < 30:
+        return None
+    stk = df["Close"].dropna()
+    idx = df_index["Close"].dropna()
+    common = stk.index.intersection(idx.index)
+    if len(common) < 30:
+        return None
+    rs = stk.loc[common] / idx.loc[common]
+    return rs.reindex(df.index)
+
+
 def plot_stock(symbol: str, df: pd.DataFrame, signals: list,
-               save_dir: str, df_index: pd.DataFrame = None) -> str:
+               save_dir: str, df_index: pd.DataFrame = None,
+               rs_rank: pd.DataFrame = None) -> str:
     """画单只股票 K 线 + 均线 + 成交量 + 日线/周线 RSI 副图
-    + 迪马克 9/13 标记 + 主图相对强弱 RS 曲线，返回图片路径。
-    df_index：恒生指数 DataFrame（用于计算 RS），缺省则不叠加 RS 曲线。
+    + RS 附图（RSI 下方）+ 迪马克 9/13 标记 + 主图相对强弱 RS 曲线，
+    返回图片路径。
+    df_index：恒生指数 DataFrame（用于计算 RS），缺省则不叠加 RS。
+    rs_rank ：相对强弱排名 DataFrame（code, rank, rs_slope...），
+              用于在标题标注该股全市场 RS 排名。
     """
     os.makedirs(save_dir, exist_ok=True)
     path = os.path.join(save_dir, f"{symbol.replace('.', '_')}.png")
@@ -96,6 +113,16 @@ def plot_stock(symbol: str, df: pd.DataFrame, signals: list,
                          linestyle=":"),
     ]
 
+    # ---- RS 附图（panel 3，RSI 下方）：RS 比价 + 60日RS均线 ----
+    rs_ratio = _rs_ratio_on_daily(plot_df, df_index)
+    if rs_ratio is not None:
+        addplots.append(mpf.make_addplot(
+            rs_ratio, panel=3, color="#0984e3", width=1.2,
+            ylabel="RS/HSI"))
+        rs_ma = rs_ratio.rolling(60).mean()
+        addplots.append(mpf.make_addplot(
+            rs_ma, panel=3, color="#e67e22", width=0.9, linestyle="--"))
+
     # ---- 迪马克 9/13：用原生 scatter 在主图画倒三角标记（保证可见）----
     marks = _td_marker_index(plot_df["Close"])
     if marks:
@@ -113,8 +140,14 @@ def plot_stock(symbol: str, df: pd.DataFrame, signals: list,
             rs_series, panel=0, color="#e67e22", width=1.3, alpha=0.85,
             label="RS (vs HSI)"))
 
+    # ---- 标题：信号 + RS 全市场排名 ----
+    rank_note = ""
+    if rs_rank is not None and not rs_rank.empty:
+        m = rs_rank[rs_rank["code"] == symbol]
+        if not m.empty:
+            rank_note = f"  |  RS Rank #{int(m.iloc[0]['rank'])}"
     en_tags = " / ".join(SIGNAL_EN.get(s, s) for s in signals)
-    title = f"{symbol}  |  {en_tags}"
+    title = f"{symbol}  |  {en_tags}{rank_note}"
 
     fig, axes = mpf.plot(
         plot_df,
@@ -122,10 +155,10 @@ def plot_stock(symbol: str, df: pd.DataFrame, signals: list,
         mav=(MA_SHORT, MA_MID, MA_LONG),
         volume=True,
         addplot=addplots,
-        panel_ratios=(6, 1.5, 2),
+        panel_ratios=(6, 1.5, 2, 1.5),
         title=title,
         style="yahoo",
-        figsize=(12, 9),
+        figsize=(12, 10),
         returnfig=True,
         warn_too_much_data=10000,
     )
