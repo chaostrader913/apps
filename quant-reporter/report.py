@@ -1,5 +1,7 @@
 # -*- coding: utf-8 -*-
-"""Step 4: 生成 HTML 报告（图片 base64 内嵌，单文件自包含、可直接发给手机）"""
+"""Step 4: 生成 HTML 报告（图片 base64 内嵌，单文件自包含、可直接发给手机）
+包含：市场统计、信号汇总表（含相对强弱 RS 排名/斜率）、相对强弱 Top 榜单、信号股票图表
+"""
 import base64
 import os
 from datetime import datetime
@@ -11,24 +13,63 @@ def _img_b64(path: str) -> str:
         return "data:image/png;base64," + base64.b64encode(f.read()).decode()
 
 
-def build_html(data: dict, hits: dict, chart_paths: dict) -> str:
+def _rs_map_table(rs_rank) -> dict:
+    """rs_rank DataFrame -> {code: (rank, slope)}，供信号表引用"""
+    if rs_rank is None or rs_rank.empty:
+        return {}
+    return {row["code"]: (row["rank"], row["rs_slope"])
+            for _, row in rs_rank.iterrows()}
+
+
+def build_html(data: dict, hits: dict, chart_paths: dict,
+               rs_rank=None) -> str:
     now = datetime.now().strftime("%Y-%m-%d %H:%M")
     n_stock = len(data)
     n_hit = len(hits)
     n_signal = sum(len(v) for v in hits.values())
 
-    # 信号汇总表
+    rs_map = _rs_map_table(rs_rank)
+    has_rs = bool(rs_map)
+
+    # 信号汇总表（含 RS 排名 / RS 斜率）
     rows = ""
     for sym, signals in hits.items():
         df = data[sym]
         last_close = df["Close"].iloc[-1]
         chg = (last_close / df["Close"].iloc[-2] - 1) * 100
         up = "up" if chg >= 0 else "down"
+        rank_td, slope_td = "<td>-</td>", "<td>-</td>"
+        if sym in rs_map:
+            rk, sl = rs_map[sym]
+            rank_td = f"<td class='num'>{int(rk)}</td>"
+            slope_c = "up" if sl >= 0 else "down"
+            slope_td = f"<td class='num {slope_c}'>{sl:+.3f}%</td>"
         rows += (
             f"<tr><td>{sym}</td><td>{'、'.join(signals)}</td>"
             f"<td class='num'>{last_close:.2f}</td>"
-            f"<td class='num {up}'>{chg:+.2f}%</td></tr>"
+            f"<td class='num {up}'>{chg:+.2f}%</td>{rank_td}{slope_td}</tr>"
         )
+
+    # 相对强弱 Top 榜单
+    rs_top_html = ""
+    if has_rs:
+        top = rs_rank.head(10)
+        top_rows = ""
+        for _, r in top.iterrows():
+            c = "up" if r["rs_slope"] >= 0 else "down"
+            top_rows += (
+                f"<tr><td class='num'>{int(r['rank'])}</td>"
+                f"<td>{r['code']}</td>"
+                f"<td class='num {c}'>{r['rs_slope']:+.3f}%</td></tr>"
+            )
+        rs_top_html = f"""
+    <div class="card">
+      <h2>相对强弱 Top 10（个股 vs 恒指，60日RS斜率）</h2>
+      <table>
+        <tr><th>排名</th><th>代码</th><th>RS斜率(%/日)</th></tr>
+        {top_rows}
+      </table>
+    </div>"""
 
     # 图表区
     charts = ""
@@ -82,22 +123,25 @@ def build_html(data: dict, hits: dict, chart_paths: dict) -> str:
       <div><b>{n_signal}</b>信号总数</div>
     </div>
     <div class="card">
-      <h2>信号汇总</h2>
+      <h2>信号汇总（RS = 相对强弱排名 / 60日斜率）</h2>
       <table>
-        <tr><th>代码</th><th>命中信号</th><th>收盘价</th><th>涨跌幅</th></tr>
+        <tr><th>代码</th><th>命中信号</th><th>收盘价</th><th>涨跌幅</th>
+            <th>RS排名</th><th>RS斜率</th></tr>
         {rows}
       </table>
     </div>
-    <h2>信号股票走势</h2>
+    {rs_top_html}
+    <h2>信号股票走势（橙色线=相对强弱RS）</h2>
     {charts}
   </div>
 </body>
 </html>"""
 
 
-def save_html(data: dict, hits: dict, chart_paths: dict) -> str:
+def save_html(data: dict, hits: dict, chart_paths: dict,
+              rs_rank=None) -> str:
     os.makedirs(OUTPUT_DIR, exist_ok=True)
-    html = build_html(data, hits, chart_paths)
+    html = build_html(data, hits, chart_paths, rs_rank=rs_rank)
     path = os.path.join(OUTPUT_DIR, f"report_{datetime.now():%Y%m%d_%H%M}.html")
     with open(path, "w", encoding="utf-8") as f:
         f.write(html)

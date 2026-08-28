@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """Step 3: 为有信号的股票绘制 K 线图
 包含：K线 + 均线 + 成交量 + 日线/周线 RSI 副图 + 价格图迪马克 9/13 标记
+     + 主图叠加相对强弱 RS 曲线（个股/恒指，对齐价格起点）
 （图内文字用英文标注，避免中文字体依赖）
 """
 import os
@@ -47,10 +48,32 @@ def _td_marker_index(close: pd.Series) -> list:
     return marks
 
 
+def _rs_on_price(df: pd.DataFrame, df_index: pd.DataFrame = None):
+    """计算相对强弱曲线并缩放到与股价同一起点（用于主图叠加对比）。
+
+    RS = 个股收盘 / 恒指收盘；再整体缩放使 RS 曲线起点 == 股价起点。
+    这样起点重合，后续若 RS 线在股价线上方，说明该股相对大盘走强。
+    返回对齐 df.index 的 Series；数据不足时返回 None。
+    """
+    if df_index is None or len(df_index) < 30:
+        return None
+    stk = df["Close"].dropna()
+    idx = df_index["Close"].dropna()
+    common = stk.index.intersection(idx.index)
+    if len(common) < 30:
+        return None
+    rs = stk.loc[common] / idx.loc[common]
+    start_price = float(df["Close"].iloc[0])
+    rs_scaled = rs / rs.iloc[0] * start_price
+    return rs_scaled.reindex(df.index)
+
+
 def plot_stock(symbol: str, df: pd.DataFrame, signals: list,
-               save_dir: str) -> str:
+               save_dir: str, df_index: pd.DataFrame = None) -> str:
     """画单只股票 K 线 + 均线 + 成交量 + 日线/周线 RSI 副图
-    + 迪马克 9/13 标记，返回图片路径"""
+    + 迪马克 9/13 标记 + 主图相对强弱 RS 曲线，返回图片路径。
+    df_index：恒生指数 DataFrame（用于计算 RS），缺省则不叠加 RS 曲线。
+    """
     os.makedirs(save_dir, exist_ok=True)
     path = os.path.join(save_dir, f"{symbol.replace('.', '_')}.png")
 
@@ -83,6 +106,13 @@ def plot_stock(symbol: str, df: pd.DataFrame, signals: list,
             scatter_y, type="scatter", marker="v", markersize=110,
             color="#d63031", panel=0))
 
+    # ---- 主图叠加相对强弱 RS 曲线（对齐价格起点，橙色）----
+    rs_series = _rs_on_price(plot_df, df_index)
+    if rs_series is not None:
+        addplots.append(mpf.make_addplot(
+            rs_series, panel=0, color="#e67e22", width=1.3, alpha=0.85,
+            label="RS (vs HSI)"))
+
     en_tags = " / ".join(SIGNAL_EN.get(s, s) for s in signals)
     title = f"{symbol}  |  {en_tags}"
 
@@ -112,6 +142,9 @@ def plot_stock(symbol: str, df: pd.DataFrame, signals: list,
             fontweight="bold",
             bbox=dict(boxstyle="round,pad=0.3", fc="#d63031", ec="none"),
         )
+
+    # 主图图例（相对强弱 RS 线）
+    ax_main.legend(loc="upper left", fontsize=9)
 
     fig.savefig(path, dpi=150, bbox_inches="tight")
     plt.close(fig)
