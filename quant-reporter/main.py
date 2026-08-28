@@ -14,7 +14,7 @@ from plot_charts import plot_stock
 from report import save_html
 from data_cache import get_daily
 from relative_strength import (compute_rs_rank, compute_rs_rank_history,
-                               BENCHMARK)
+                               rs_status_map, BENCHMARK)
 
 
 def main() -> str:
@@ -43,9 +43,14 @@ def main() -> str:
 
     print("[3.7/5] 计算全市场每日 RS 排名时间序列 ...")
     rs_history = compute_rs_rank_history(data, df_index)
+    rs_status = {}
     if not rs_history.empty:
         print(f"  RS 排名时间序列: {len(rs_history)} 个交易日 x "
               f"{len(rs_history.columns)} 只")
+        rs_status = rs_status_map(rs_history)
+        n_up = sum(1 for v in rs_status.values() if v == "改善")
+        n_dn = sum(1 for v in rs_status.values() if v == "恶化")
+        print(f"  RS 状态: 改善 {n_up} 只 / 恶化 {n_dn} 只")
 
     print("[4/5] 绘制信号股票图表 ...")
     chart_dir = os.path.join(OUTPUT_DIR, "charts")
@@ -61,7 +66,8 @@ def main() -> str:
             print(f"[WARN] 绘图失败 {sym}: {e}")
 
     print("[5/5] 生成 HTML 报告 ...")
-    report_path = save_html(data, hits, chart_paths, rs_rank=rs_rank)
+    report_path = save_html(data, hits, chart_paths, rs_rank=rs_rank,
+                                rs_status=rs_status)
     print(f"报告已生成: {report_path}")
     print(f"信号命中: {hits}")
     return report_path

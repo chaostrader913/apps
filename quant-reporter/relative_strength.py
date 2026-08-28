@@ -141,6 +141,35 @@ def compute_rs_rank_history(stock_data: dict,
     return pd.DataFrame(ranks, index=common, columns=codes)
 
 
+def rs_status_map(rs_history: pd.DataFrame,
+                  window: int = 20,
+                  threshold: int = 15) -> dict:
+    """根据全市场排名历史计算每只股票当前的 RS 状态。
+
+    比较最后一天与 window 个交易日前（默认20日）：
+      排名提升 >= threshold（默认15名） -> "改善"
+      排名下滑 >= threshold            -> "恶化"
+      其余                            -> "震荡"
+    返回 {code: "改善"/"震荡"/"恶化"}
+    """
+    out = {}
+    if rs_history is None or rs_history.empty or len(rs_history) <= window:
+        return out
+    last = rs_history.iloc[-1]
+    prev = rs_history.iloc[-1 - window]
+    for code in rs_history.columns:
+        if pd.isna(last[code]) or pd.isna(prev[code]):
+            continue
+        chg = prev[code] - last[code]   # >0 = 排名提升（数字变小）
+        if chg >= threshold:
+            out[code] = "改善"
+        elif chg <= -threshold:
+            out[code] = "恶化"
+        else:
+            out[code] = "震荡"
+    return out
+
+
 def plot_rs_chart(symbol: str, df_stock: pd.DataFrame,
                   df_index: pd.DataFrame, save_dir: str,
                   period: int = 250) -> str:
